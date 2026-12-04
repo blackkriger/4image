@@ -416,22 +416,6 @@ button {
   column-gap: 1ch;
 }
 
-.about__by {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.about__social {
-  display: inline-flex;
-  color: var(--text);
-}
-
-.about__social svg {
-  width: 18px;
-  height: 18px;
-}
-
 .boards {
   columns: 240px;
   column-gap: 16px;
