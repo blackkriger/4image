@@ -382,8 +382,7 @@ button {
 }
 
 .about__label a,
-.about__archive a,
-.about__strong {
+.about__archive a {
   font-weight: 600;
 }
 

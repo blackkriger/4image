@@ -37,10 +37,5 @@ onMounted(() => setTitle());
       <h2 class="about__label mono">Made by <a href="https://github.com/blackkriger" target="_blank" rel="noopener noreferrer">blackkriger</a></h2>
       <p>4image is open source on <a href="https://github.com/blackkriger/4image" target="_blank" rel="noopener noreferrer">GitHub</a>, where bug reports and feature requests are welcome.</p>
     </section>
-
-    <section class="about__section">
-      <h2 class="about__label mono">Support</h2>
-      <p>Hosting is paid out of pocket. If 4image is useful to you, you can <a href="https://boosty.to/blackkriger/donate" target="_blank" rel="noopener noreferrer" class="about__strong">help cover it</a>.</p>
-    </section>
   </main>
 </template>
