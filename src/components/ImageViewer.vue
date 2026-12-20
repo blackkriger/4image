@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { CornerDownRight, ExternalLink, GripHorizontal, X } from 'lucide-vue-next';
 import { formatSize, type Media } from '../lib/media';
@@ -31,6 +31,7 @@ const zoom = ref(1);
 const pan = ref({ x: 0, y: 0 });
 const showText = ref(stored.get(TEXT_KEY) === '1');
 const postPos = ref(savedPostPos());
+const viewer = ref<HTMLElement | null>(null);
 const stage = ref<HTMLElement | null>(null);
 const failed = ref(false);
 const dir = ref(1);
@@ -99,6 +100,8 @@ function go(dir: number): void {
 
 watch(() => props.index, (i, prev) => {
   if (i != null && prev != null && i !== prev) dir.value = (i > prev) !== (Math.abs(i - prev) > count.value / 2) ? 1 : -1;
+  drag = null;
+  quotes.close();
   resetView();
   failed.value = false;
 });
@@ -124,25 +127,28 @@ function onWheel(ev: WheelEvent): void {
   zoom.value = next;
 }
 
-let drag: { sx: number; sy: number; bx: number; by: number; touch: boolean } | null = null;
+let drag: { id: number; sx: number; sy: number; bx: number; by: number } | null = null;
 
 function onPointerDown(ev: PointerEvent): void {
-  if (ev.button !== 0) return;
+  if (ev.button !== 0 || drag) return;
   ev.preventDefault();
-  drag = { sx: ev.clientX, sy: ev.clientY, bx: pan.value.x, by: pan.value.y, touch: ev.pointerType === 'touch' };
+  drag = { id: ev.pointerId, sx: ev.clientX, sy: ev.clientY, bx: pan.value.x, by: pan.value.y };
   (ev.currentTarget as HTMLElement).setPointerCapture(ev.pointerId);
 }
 
 function onPointerMove(ev: PointerEvent): void {
-  if (!drag) return;
+  if (drag?.id !== ev.pointerId) return;
   pan.value = { x: drag.bx + (ev.clientX - drag.sx), y: drag.by + (ev.clientY - drag.sy) };
 }
 
 function onPointerUp(ev: PointerEvent): void {
-  const swipe = drag?.touch ? ev.clientX - drag.sx : 0;
+  if (drag?.id !== ev.pointerId) return;
+  const dx = ev.clientX - drag.sx;
+  const dy = ev.clientY - drag.sy;
   drag = null;
-  (ev.currentTarget as HTMLElement).releasePointerCapture?.(ev.pointerId);
-  if (zoom.value === MIN_ZOOM && Math.abs(swipe) > SWIPE_PX) go(swipe < 0 ? 1 : -1);
+  if (ev.pointerType !== 'touch' || zoom.value !== MIN_ZOOM) return;
+  resetView();
+  if (ev.type === 'pointerup' && Math.abs(dx) > Math.max(SWIPE_PX, Math.abs(dy))) go(dx < 0 ? 1 : -1);
 }
 
 let postDrag: { sx: number; sy: number; bx: number; by: number } | null = null;
@@ -167,24 +173,34 @@ function onPostUp(ev: PointerEvent): void {
 }
 
 function onKey(ev: KeyboardEvent): void {
-  if (!open.value) return;
+  if (!open.value || ev.altKey || ev.metaKey || ev.ctrlKey) return;
   if (ev.key === 'Escape') {
     ev.stopPropagation();
     close();
-  } else if (ev.key === 'ArrowLeft') go(-1);
-  else if (ev.key === 'ArrowRight') go(1);
+  } else if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
+    ev.preventDefault();
+    go(ev.key === 'ArrowLeft' ? -1 : 1);
+  }
 }
 
-watch(open, (isOpen) => {
-  if (isOpen) window.addEventListener('keydown', onKey, true);
-  else window.removeEventListener('keydown', onKey, true);
+watch(viewer, (el, _, onCleanup) => {
+  if (!el) return;
+  const previous = document.activeElement;
+  const app = document.getElementById('app');
+  if (app) app.inert = true;
+  el.focus({ preventScroll: true });
+  window.addEventListener('keydown', onKey, true);
+  onCleanup(() => {
+    window.removeEventListener('keydown', onKey, true);
+    if (app) app.inert = false;
+    if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+  });
 });
-onUnmounted(() => window.removeEventListener('keydown', onKey, true));
 </script>
 
 <template>
   <Teleport to="body">
-    <div v-if="open && current" class="viewer">
+    <div v-if="open && current" ref="viewer" class="viewer" role="dialog" aria-modal="true" aria-label="Media viewer" tabindex="-1">
       <div class="viewer__bar">
         <div class="viewer__info">
           <span class="mono viewer__n">{{ (index ?? 0) + 1 }} <span class="viewer__dim">/ {{ count }}</span></span>

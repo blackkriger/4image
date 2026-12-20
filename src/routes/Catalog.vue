@@ -39,7 +39,6 @@ const archive = computed(() => !!route.meta.archive);
 const base = computed(() => boardPath(board.value, archive.value));
 const title = ref('');
 const cards = ref<ThreadCard[]>([]);
-const counts = ref(new Map<number, Pick<ThreadCard, 'replies' | 'images'>>());
 const total = ref<number | null>(null);
 const appear = new Map<number, number>();
 const revealed = ref(0);
@@ -54,11 +53,15 @@ const query = ref('');
 const searched = ref('');
 const page = ref(1);
 const ended = ref(false);
+const archiveTotal = computed(() => {
+  if (total.value == null) return null;
+  return ended.value ? cards.value.length : Math.max(total.value, cards.value.length);
+});
 const busy = ref(false);
 const moreFailed = ref(false);
 const sentinel = ref<HTMLElement | null>(null);
 const grid = ref<HTMLElement | null>(null);
-let live = new Set<number>();
+let live: Set<number> | null = null;
 let run = 0;
 let titled = '';
 
@@ -69,7 +72,9 @@ async function load(): Promise<void> {
   const b = board.value;
   status.value = 'loading';
   cards.value = [];
-  counts.value = new Map();
+  live = null;
+  ended.value = false;
+  moreFailed.value = false;
   appear.clear();
   total.value = null;
   if (b !== titled) title.value = '';
@@ -96,6 +101,8 @@ async function load(): Promise<void> {
 }
 
 function restart(): void {
+  if (!live) return;
+  const liveCount = live.size;
   run++;
   const id = run;
   const b = board.value;
@@ -106,7 +113,7 @@ function restart(): void {
   if (!searched.value) {
     countArchive(b)
       .then((n) => {
-        if (id === run && n != null) total.value = Math.max(n - live.size, 0);
+        if (id === run && n != null) total.value = Math.max(n - liveCount, 0);
       })
       .catch(() => {});
   }
@@ -119,7 +126,8 @@ function restart(): void {
 }
 
 async function loadMore(): Promise<void> {
-  if (busy.value || ended.value) return;
+  const active = live;
+  if (!active || busy.value || ended.value) return;
   fetchedAt = Date.now();
   const id = run;
   const b = board.value;
@@ -139,13 +147,13 @@ async function loadMore(): Promise<void> {
     if (failStatus(e) === 'missing') {
       ended.value = true;
       status.value = 'ready';
-    } else if (status.value === 'loading') status.value = 'failed';
+    } else if (!cards.value.length) status.value = 'failed';
     else moreFailed.value = true;
     return;
   }
   if (id !== run) return;
   const seen = new Set(cards.value.map((c) => c.no));
-  const fresh = posts.filter((p) => !live.has(p.no) && !seen.has(p.no)).map((p) => archiveCard(b, p));
+  const fresh = posts.filter((p) => !active.has(p.no) && !seen.has(p.no)).map((p) => archiveCard(b, p));
   page.value++;
   ended.value = !posts.length;
   busy.value = false;
@@ -154,13 +162,16 @@ async function loadMore(): Promise<void> {
 }
 
 function tick(): void {
-  if (!archive.value) return;
-  if (revealed.value < cards.value.length && (ended.value || moreFailed.value || rowClosed(revealed.value))) {
+  if (!live) return;
+  const waitingForRow = revealed.value < cards.value.length && !ended.value && !moreFailed.value && !rowClosed(revealed.value);
+  if (revealed.value < cards.value.length && !waitingForRow) {
     revealed.value++;
     status.value = 'ready';
   }
   if (status.value !== 'loading' && status.value !== 'ready') return;
-  if (!moreFailed.value && cards.value.length - revealed.value < QUEUE_LOW && Date.now() - fetchedAt >= CHAIN_MS && nearEnd()) loadMore();
+  if (busy.value || ended.value || moreFailed.value || Date.now() - fetchedAt < CHAIN_MS) return;
+  const needMore = waitingForRow || cards.value.length - revealed.value < QUEUE_LOW;
+  if (status.value === 'loading' || (needMore && nearEnd())) loadMore();
 }
 
 function rowClosed(i: number): boolean {
@@ -178,18 +189,13 @@ async function refreshCounts(): Promise<void> {
     const threads = await loadCatalog(b);
     if (id !== run) return;
     const known = new Map(cards.value.map((c) => [c.no, c]));
-    const next = new Map(counts.value);
-    let changed = false;
     for (const t of threads) {
       const card = known.get(t.no);
       if (!card) continue;
-      const was = next.get(t.no) ?? card;
       const { replies, images } = toCard(b, t);
-      if (replies === was.replies && images === was.images) continue;
-      next.set(t.no, { replies, images });
-      changed = true;
+      card.replies = replies;
+      card.images = images;
     }
-    if (changed) counts.value = next;
   } catch {}
 }
 
@@ -257,10 +263,7 @@ const shown = computed(() => {
   if (sort.value === 'images') list.sort((a, b) => (b.images ?? 0) - (a.images ?? 0));
   else if (sort.value === 'replies') list.sort((a, b) => (b.replies ?? 0) - (a.replies ?? 0));
   else if (sort.value === 'new') list.sort((a, b) => b.no - a.no);
-  return list.map((c) => {
-    const n = counts.value.get(c.no);
-    return n ? { ...c, ...n } : c;
-  });
+  return list;
 });
 </script>
 
@@ -268,7 +271,7 @@ const shown = computed(() => {
   <main class="wrap wrap--full page">
     <div class="catalog__head">
       <h1 class="catalog__title"><span class="mono accent">/{{ board }}/</span>{{ title }}</h1>
-      <span v-if="archive && total != null" class="mono muted small">{{ revealed.toLocaleString('en-US') }} / {{ Math.max(total, cards.length).toLocaleString('en-US') }} threads</span>
+      <span v-if="archive && archiveTotal != null" class="mono muted small">{{ revealed.toLocaleString('en-US') }} / {{ archiveTotal.toLocaleString('en-US') }} threads</span>
       <span v-else-if="!archive && status === 'ready'" class="mono muted small">{{ cards.length }} threads</span>
       <span class="grow"></span>
       <form v-if="archive" class="search" role="search" @submit.prevent="onSearch">

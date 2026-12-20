@@ -44,8 +44,8 @@ export function failStatus(e: unknown): LoadStatus {
   return e instanceof HttpError && e.status === 404 ? 'missing' : 'failed';
 }
 
-async function get<T>(path: string): Promise<T> {
-  const res = await fetch(`/api/${path}`);
+async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(`/api/${path}`, { signal });
   if (!res.ok) throw new HttpError(res.status);
   return (await res.json()) as T;
 }
@@ -68,6 +68,6 @@ export async function loadCatalog(board: string): Promise<Post[]> {
   return pages.flatMap((p) => p.threads);
 }
 
-export async function loadThread(board: string, no: number): Promise<Post[]> {
-  return (await get<{ posts: Post[] }>(`${board}/thread/${no}.json`)).posts;
+export async function loadThread(board: string, no: number, signal?: AbortSignal): Promise<Post[]> {
+  return (await get<{ posts: Post[] }>(`${board}/thread/${no}.json`, signal)).posts;
 }

@@ -77,23 +77,20 @@ const viewer = computed<number | null>({
 const signature = (list: Post[]): string =>
   `${list.length}:${list.at(-1)?.no}:${list.filter((p) => p.filedeleted).length}:${list[0]?.archived ?? 0}:${list[0]?.closed ?? 0}`;
 
-async function fetchThread(b: string, n: number): Promise<{ list: Post[]; from?: string }> {
+async function fetchThread(b: string, n: number, signal: AbortSignal): Promise<{ list: Post[]; from?: string }> {
   if (archive.value) return { list: await loadArchivedThread(b, n), from: archiveOf(b) };
   try {
-    return { list: await loadThread(b, n) };
+    return { list: await loadThread(b, n, signal) };
   } catch (e) {
-    if (failStatus(e) !== 'missing' || status.value === 'ready' || !archiveOf(b)) throw e;
+    if (signal.aborted || failStatus(e) !== 'missing' || status.value === 'ready' || !archiveOf(b)) throw e;
     return { list: await loadArchivedThread(b, n), from: archiveOf(b) };
   }
 }
 
-async function load(): Promise<boolean> {
-  const b = board.value;
-  const n = no.value;
-  const a = archive.value;
+async function load(signal: AbortSignal): Promise<boolean> {
   try {
-    const { list, from } = await fetchThread(b, n);
-    if (b !== board.value || n !== no.value || a !== archive.value) return false;
+    const { list, from } = await fetchThread(board.value, no.value, signal);
+    if (signal.aborted) return false;
     updatedAt.value = Date.now();
     source.value = from;
     state.value = list[0]?.archived ? 'archived' : list[0]?.closed ? 'closed' : 'live';
@@ -102,38 +99,39 @@ async function load(): Promise<boolean> {
     status.value = 'ready';
     return changed;
   } catch (e) {
-    if (b !== board.value || n !== no.value || a !== archive.value) return false;
+    if (signal.aborted) return false;
     if (status.value !== 'ready') status.value = failStatus(e);
     else if (failStatus(e) === 'missing') state.value = 'deleted';
     return false;
   }
 }
 
-let timer = 0;
-let delay = REFRESH_MS;
-
-function schedule(): void {
-  clearTimeout(timer);
-  timer = window.setTimeout(async () => {
-    if (document.visibilityState === 'visible' && status.value === 'ready' && (state.value === 'live' || state.value === 'closed')) {
-      delay = (await load()) ? REFRESH_MS : Math.min(delay * 1.5, MAX_REFRESH_MS);
-    }
-    schedule();
-  }, delay);
-}
-
 watch(
   [board, no, archive],
-  () => {
+  (_, __, onCleanup) => {
+    const controller = new AbortController();
+    let timer = 0;
+    onCleanup(() => {
+      controller.abort();
+      clearTimeout(timer);
+    });
+
+    async function refresh(delay: number): Promise<void> {
+      if (status.value === 'loading' || document.visibilityState === 'visible') {
+        const changed = await load(controller.signal);
+        if (controller.signal.aborted || status.value !== 'ready' || state.value === 'archived' || state.value === 'deleted') return;
+        delay = changed ? REFRESH_MS : Math.min(delay * 1.5, MAX_REFRESH_MS);
+      }
+      timer = window.setTimeout(() => refresh(delay), delay);
+    }
+
     posts.value = [];
     status.value = 'loading';
     state.value = 'live';
     source.value = undefined;
     viewerNo.value = null;
-    delay = REFRESH_MS;
     scroller.value?.scrollTo({ top: 0 });
-    load();
-    schedule();
+    refresh(REFRESH_MS);
   },
   { immediate: true },
 );
@@ -199,7 +197,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.documentElement.classList.remove('locked');
   window.removeEventListener('keydown', onKey);
-  clearTimeout(timer);
 });
 </script>
 
